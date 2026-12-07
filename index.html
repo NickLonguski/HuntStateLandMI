@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MI Deer & Public Hunting Land Map</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+
+  <style>
+    :root {
+      --bg: #111827;
+      --panel: rgba(17, 24, 39, 0.92);
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f9fafb;
+      --muted: #9ca3af;
+      --accent: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body, #map {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+    }
+
+    .hud-top {
+      position: fixed;
+      top: env(safe-area-inset-top, 10px);
+      left: 10px;
+      right: 10px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .card {
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warn);
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--accent); }
+    .dot.err { background: var(--err); }
+
+    .controls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    button {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:active,
+    button.active {
+      background: var(--accent);
+      color: #052e16;
+      border-color: var(--accent);
+    }
+
+    .legend {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 12px) + 10px);
+      left: 10px;
+      z-index: 1000;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1.5px solid #fff;
+      flex-shrink: 0;
+    }
+
+    .leaflet-popup-content {
+      color: #111827;
+      font-size: 12px;
+      line-height: 1.4;
+      max-width: 240px;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="hud-top">
+    <div class="card">
+      <div class="top-bar">
+        <div class="title">MI Public Hunting &amp; Deer Land</div>
+        <div class="status-row">
+          <span id="gis-dot" class="dot"></span>
+          <span id="gis-status">Loading DNR GIS layers...</span>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-gps" type="button">My GPS</button>
+        <button id="btn-basemap" type="button" class="active">Satellite</button>
+        <button id="btn-wildlife" type="button" class="active">Wildlife Land</button>
+        <button id="btn-parcels" type="button">DNR Parcels</button>
+        <button id="btn-dmu" type="button">DMUs</button>
+        <button id="btn-lp" type="button">Lower Peninsula</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card legend">
+    <div class="legend-item">
+      <span class="swatch" style="background: rgba(34, 197, 94, 0.45); border-color: #22c55e;"></span>
+      <span>DNR Wildlife / Hunter Access</span>
+    </div>
+    <div class="legend-item">
+      <span class="swatch" style="background: rgba(59, 130, 246, 0.35); border-color: #60a5fa;"></span>
+      <span>DNR LOTS Parcels</span>
+    </div>
+    <div class="legend-item">
+      <span class="swatch" style="background: transparent; border-color: #f59e0b;"></span>
+      <span>Deer Management Units (DMU)</span>
+    </div>
+  </div>
+
+  <!-- Leaflet JS & Esri Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script
+    src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"
+    crossorigin=""
+  ></script>
+
+  <script>
+    // Authoritative Michigan ArcGIS REST endpoints
+    // Replace parcels & dmu URLs with specific FeatureServer layer URLs from gis-midnr.opendata.arcgis.com as needed
+    const ENDPOINTS = {
+      wildlife: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
+      parcels: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
+      dmu: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2"
+    };
+
+    // Center on Michigan Lower Peninsula, with full statewide panning/zooming
+    const MI_LOWER_PENINSULA = [44.2, -84.7];
+    const INITIAL_ZOOM = 7;
+
+    const map = L.map("map", {
+      center: MI_LOWER_PENINSULA,
+      zoom: INITIAL_ZOOM,
+      zoomControl: false
+    });
+
+    // Basemaps: Esri World Imagery (Satellite) & OpenStreetMap
+    const satelliteLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        maxZoom: 19,
+        attribution: "Tiles &copy; Esri"
+      }
+    );
+
+    const streetLayer = L.tileLayer(
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+      }
+    );
+
+    satelliteLayer.addTo(map);
+    let usingSatellite = true;
+
+    const gisDot = document.getElementById("gis-dot");
+    const gisStatus = document.getElementById("gis-status");
+
+    function setStatus(state, text) {
+      gisDot.className = "dot " + (state || "");
+      gisStatus.textContent = text;
+    }
+
+    function attachLayerStatus(layer, label) {
+      layer.on("loading", () => setStatus("", `Querying ${label}...`));
+      layer.on("load", () => setStatus("ok", `${label} layer active`));
+      layer.on("requesterror", (err) => {
+        console.error(`${label} layer error:`, err);
+        setStatus("err", `${label} error — check REST URL`);
+      });
+    }
+
+    function formatPopup(feature) {
+      const props = feature.properties || {};
+      const entries = Object.entries(props)
+        .filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== "" && !k.toLowerCase().includes("shape"))
+        .slice(0, 8);
+
+      if (!entries.length) {
+        return "<strong>Public Land Feature</strong><br/>Verify boundary markers &amp; MI hunting rules on site.";
+      }
+
+      const rows = entries
+        .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`)
+        .join("");
+
+      return `<div>${rows}<hr style="margin:6px 0;"/><em>Map boundary is approximate; confirm signage &amp; season rules.</em></div>`;
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // 1. Primary Layer: Michigan DNR Wildlife Property Boundary (includes Wildlife Division & Hunter Access)
+    const wildlifeLayer = L.esri.featureLayer({
+      url: ENDPOINTS.wildlife,
+      style: () => ({
+        color: "#22c55e",
+        weight: 2,
+        opacity: 0.9,
+        fillColor: "#22c55e",
+        fillOpacity: 0.25
+      })
+    });
+    wildlifeLayer.bindPopup((layer) => formatPopup(layer.feature));
+    attachLayerStatus(wildlifeLayer, "MI DNR Wildlife");
+    wildlifeLayer.addTo(map);
+
+    // 2. Optional DNR Parcels Layer (toggleable)
+    const parcelsLayer = L.esri.featureLayer({
+      url: ENDPOINTS.parcels,
+      style: () => ({
+        color: "#60a5fa",
+        weight: 1.5,
+        opacity: 0.85,
+        fillColor: "#3b82f6",
+        fillOpacity: 0.15
+      })
+    });
+    parcelsLayer.bindPopup((layer) => formatPopup(layer.feature));
+    attachLayerStatus(parcelsLayer, "MI DNR Parcels");
+
+    // 3. Optional DMU Layer (toggleable)
+    const dmuLayer = L.esri.featureLayer({
+      url: ENDPOINTS.dmu,
+      style: () => ({
+        color: "#f59e0b",
+        weight: 2,
+        opacity: 0.9,
+        fillOpacity: 0.04
+      })
+    });
+    dmuLayer.bindPopup((layer) => formatPopup(layer.feature));
+    attachLayerStatus(dmuLayer, "MI DMUs");
+
+    // Live GPS Tracking via browser Geolocation API (requires HTTPS or localhost)
+    let gpsMarker
