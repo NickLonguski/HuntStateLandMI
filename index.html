@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MI Deer & Public Hunting Land Map</title>
 
-  <!-- Leaflet CSS -->
   <link
+    id="leaflet-css"
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
@@ -160,7 +160,7 @@
         <div class="title">MI Public Hunting &amp; Deer Land</div>
         <div class="status-row">
           <span id="gis-dot" class="dot"></span>
-          <span id="gis-status">Loading DNR GIS layers...</span>
+          <span id="gis-status">Starting up...</span>
         </div>
       </div>
 
@@ -190,55 +190,7 @@
     </div>
   </div>
 
-  <!-- Leaflet JS & Esri Leaflet JS -->
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    crossorigin=""
-  ></script>
-  <script
-    src="https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js"
-    crossorigin=""
-  ></script>
-
   <script>
-    // Authoritative Michigan ArcGIS REST endpoints
-    // Replace parcels & dmu URLs with specific FeatureServer layer URLs from gis-midnr.opendata.arcgis.com as needed
-    const ENDPOINTS = {
-      wildlife: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
-      parcels: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
-      dmu: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2"
-    };
-
-    // Center on Michigan Lower Peninsula, with full statewide panning/zooming
-    const MI_LOWER_PENINSULA = [44.2, -84.7];
-    const INITIAL_ZOOM = 7;
-
-    const map = L.map("map", {
-      center: MI_LOWER_PENINSULA,
-      zoom: INITIAL_ZOOM,
-      zoomControl: false
-    });
-
-    // Basemaps: Esri World Imagery (Satellite) & OpenStreetMap
-    const satelliteLayer = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      {
-        maxZoom: 19,
-        attribution: "Tiles &copy; Esri"
-      }
-    );
-
-    const streetLayer = L.tileLayer(
-      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap contributors"
-      }
-    );
-
-    satelliteLayer.addTo(map);
-    let usingSatellite = true;
-
     const gisDot = document.getElementById("gis-dot");
     const gisStatus = document.getElementById("gis-status");
 
@@ -247,81 +199,324 @@
       gisStatus.textContent = text;
     }
 
-    function attachLayerStatus(layer, label) {
-      layer.on("loading", () => setStatus("", `Querying ${label}...`));
-      layer.on("load", () => setStatus("ok", `${label} layer active`));
-      layer.on("requesterror", (err) => {
-        console.error(`${label} layer error:`, err);
-        setStatus("err", `${label} error — check REST URL`);
+    window.addEventListener("error", (event) => {
+      if (event && event.message) {
+        setStatus("err", "JS error: " + event.message);
+      }
+    });
+
+    function loadScriptWithFallback(urls, checkGlobal) {
+      return new Promise((resolve, reject) => {
+        let index = 0;
+
+        function tryNext() {
+          if (checkGlobal()) {
+            resolve();
+            return;
+          }
+          if (index >= urls.length) {
+            reject(new Error("All script CDNs failed: " + urls.join(", ")));
+            return;
+          }
+
+          const url = urls[index++];
+          const script = document.createElement("script");
+          script.src = url;
+          script.async = false;
+          script.onload = () => {
+            if (checkGlobal()) {
+              resolve();
+            } else {
+              tryNext();
+            }
+          };
+          script.onerror = () => {
+            tryNext();
+          };
+          document.body.appendChild(script);
+        }
+
+        tryNext();
       });
     }
 
-    function formatPopup(feature) {
-      const props = feature.properties || {};
-      const entries = Object.entries(props)
-        .filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== "" && !k.toLowerCase().includes("shape"))
-        .slice(0, 8);
+    function ensureLeafletCssFallback() {
+      const cssEl = document.getElementById("leaflet-css");
+      if (!cssEl) return;
+      cssEl.onerror = () => {
+        const fallbackCss = document.createElement("link");
+        fallbackCss.rel = "stylesheet";
+        fallbackCss.href = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";
+        document.head.appendChild(fallbackCss);
+      };
+    }
 
-      if (!entries.length) {
-        return "<strong>Public Land Feature</strong><br/>Verify boundary markers &amp; MI hunting rules on site.";
+    ensureLeafletCssFallback();
+
+    (async function initApp() {
+      try {
+        setStatus("", "Loading map libraries...");
+
+        await loadScriptWithFallback(
+          [
+            "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+            "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+          ],
+          () => typeof window.L !== "undefined"
+        );
+
+        await loadScriptWithFallback(
+          [
+            "https://unpkg.com/esri-leaflet@3.0.12/dist/esri-leaflet.js",
+            "https://cdn.jsdelivr.net/npm/esri-leaflet@3.0.12/dist/esri-leaflet.js"
+          ],
+          () => typeof window.L !== "undefined" && window.L.esri && typeof window.L.esri.featureLayer === "function"
+        );
+
+        // Authoritative Michigan ArcGIS REST endpoints
+        // Replace parcels & dmu URLs with specific FeatureServer layer URLs from gis-midnr.opendata.arcgis.com as needed
+        const ENDPOINTS = {
+          wildlife: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
+          parcels: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2",
+          dmu: "https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRWILDLandsOPENDATA/FeatureServer/2"
+        };
+
+        const MI_LOWER_PENINSULA = [44.2, -84.7];
+        const INITIAL_ZOOM = 7;
+
+        const map = L.map("map", {
+          center: MI_LOWER_PENINSULA,
+          zoom: INITIAL_ZOOM,
+          zoomControl: false
+        });
+
+        const satelliteLayer = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          {
+            maxZoom: 19,
+            attribution: "Tiles &copy; Esri"
+          }
+        );
+
+        const streetLayer = L.tileLayer(
+          "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+          {
+            maxZoom: 19,
+            attribution: "&copy; OpenStreetMap contributors"
+          }
+        );
+
+        let tileErrors = 0;
+        satelliteLayer.on("tileerror", () => {
+          tileErrors += 1;
+          if (tileErrors > 6) {
+            setStatus("err", "Satellite tile load blocked/failed");
+          }
+        });
+
+        satelliteLayer.addTo(map);
+        let usingSatellite = true;
+
+        function attachLayerStatus(layer, label) {
+          layer.on("loading", () => setStatus("", `Querying ${label}...`));
+          layer.on("load", () => setStatus("ok", `${label} layer active`));
+          layer.on("requesterror", (err) => {
+            console.error(`${label} layer error:`, err);
+            setStatus("err", `${label} error — check REST URL`);
+          });
+        }
+
+        function formatPopup(feature) {
+          const props = feature.properties || {};
+          const entries = Object.entries(props)
+            .filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== "" && !k.toLowerCase().includes("shape"))
+            .slice(0, 8);
+
+          if (!entries.length) {
+            return "<strong>Public Land Feature</strong><br/>Verify boundary markers &amp; MI hunting rules on site.";
+          }
+
+          const rows = entries
+            .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`)
+            .join("");
+
+          return `<div>${rows}<hr style="margin:6px 0;"/><em>Map boundary is approximate; confirm signage &amp; season rules.</em></div>`;
+        }
+
+        function escapeHtml(str) {
+          return str
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        const wildlifeLayer = L.esri.featureLayer({
+          url: ENDPOINTS.wildlife,
+          style: () => ({
+            color: "#22c55e",
+            weight: 2,
+            opacity: 0.9,
+            fillColor: "#22c55e",
+            fillOpacity: 0.25
+          })
+        });
+        wildlifeLayer.bindPopup((layer) => formatPopup(layer.feature));
+        attachLayerStatus(wildlifeLayer, "MI DNR Wildlife");
+        wildlifeLayer.addTo(map);
+
+        const parcelsLayer = L.esri.featureLayer({
+          url: ENDPOINTS.parcels,
+          style: () => ({
+            color: "#60a5fa",
+            weight: 1.5,
+            opacity: 0.85,
+            fillColor: "#3b82f6",
+            fillOpacity: 0.15
+          })
+        });
+        parcelsLayer.bindPopup((layer) => formatPopup(layer.feature));
+        attachLayerStatus(parcelsLayer, "MI DNR Parcels");
+
+        const dmuLayer = L.esri.featureLayer({
+          url: ENDPOINTS.dmu,
+          style: () => ({
+            color: "#f59e0b",
+            weight: 2,
+            opacity: 0.9,
+            fillOpacity: 0.04
+          })
+        });
+        dmuLayer.bindPopup((layer) => formatPopup(layer.feature));
+        attachLayerStatus(dmuLayer, "MI DMUs");
+
+        let gpsMarker = null;
+        let gpsAccuracyCircle = null;
+        let watchId = null;
+        let centerOnNextFix = false;
+
+        function startGpsWatch() {
+          if (!("geolocation" in navigator)) {
+            setStatus("err", "Geolocation not supported on device");
+            return;
+          }
+
+          if (watchId !== null) return;
+
+          watchId = navigator.geolocation.watchPosition(
+            (pos) => {
+              const { latitude, longitude, accuracy } = pos.coords;
+              const latlng = [latitude, longitude];
+
+              if (!gpsMarker) {
+                gpsMarker = L.circleMarker(latlng, {
+                  radius: 8,
+                  color: "#ffffff",
+                  weight: 2.5,
+                  fillColor: "#2563eb",
+                  fillOpacity: 1
+                }).addTo(map).bindPopup("Your Current GPS Location");
+
+                gpsAccuracyCircle = L.circle(latlng, {
+                  radius: accuracy || 15,
+                  color: "#3b82f6",
+                  weight: 1,
+                  fillColor: "#3b82f6",
+                  fillOpacity: 0.15
+                }).addTo(map);
+              } else {
+                gpsMarker.setLatLng(latlng);
+                gpsAccuracyCircle.setLatLng(latlng).setRadius(accuracy || 15);
+              }
+
+              if (centerOnNextFix) {
+                map.setView(latlng, Math.max(map.getZoom(), 14));
+                centerOnNextFix = false;
+              }
+            },
+            (err) => {
+              console.warn("GPS watch error:", err);
+              if (err.code === err.PERMISSION_DENIED) {
+                setStatus("err", "Location blocked — enable in Safari");
+              } else if (location.protocol !== "https:" && location.hostname !== "localhost") {
+                setStatus("err", "GPS requires HTTPS (use GitHub Pages)");
+              }
+            },
+            {
+              enableHighAccuracy: true,
+              maximumAge: 5000,
+              timeout: 15000
+            }
+          );
+        }
+
+        startGpsWatch();
+
+        document.getElementById("btn-gps").addEventListener("click", () => {
+          centerOnNextFix = true;
+          startGpsWatch();
+          if (gpsMarker) {
+            map.setView(gpsMarker.getLatLng(), Math.max(map.getZoom(), 14));
+          }
+        });
+
+        const btnBasemap = document.getElementById("btn-basemap");
+        btnBasemap.addEventListener("click", () => {
+          if (usingSatellite) {
+            map.removeLayer(satelliteLayer);
+            streetLayer.addTo(map);
+            btnBasemap.textContent = "Streets";
+            btnBasemap.classList.remove("active");
+          } else {
+            map.removeLayer(streetLayer);
+            satelliteLayer.addTo(map);
+            btnBasemap.textContent = "Satellite";
+            btnBasemap.classList.add("active");
+          }
+          usingSatellite = !usingSatellite;
+        });
+
+        const btnWildlife = document.getElementById("btn-wildlife");
+        btnWildlife.addEventListener("click", () => {
+          if (map.hasLayer(wildlifeLayer)) {
+            map.removeLayer(wildlifeLayer);
+            btnWildlife.classList.remove("active");
+          } else {
+            wildlifeLayer.addTo(map);
+            btnWildlife.classList.add("active");
+          }
+        });
+
+        const btnParcels = document.getElementById("btn-parcels");
+        btnParcels.addEventListener("click", () => {
+          if (map.hasLayer(parcelsLayer)) {
+            map.removeLayer(parcelsLayer);
+            btnParcels.classList.remove("active");
+          } else {
+            parcelsLayer.addTo(map);
+            btnParcels.classList.add("active");
+          }
+        });
+
+        const btnDmu = document.getElementById("btn-dmu");
+        btnDmu.addEventListener("click", () => {
+          if (map.hasLayer(dmuLayer)) {
+            map.removeLayer(dmuLayer);
+            btnDmu.classList.remove("active");
+          } else {
+            dmuLayer.addTo(map);
+            btnDmu.classList.add("active");
+          }
+        });
+
+        document.getElementById("btn-lp").addEventListener("click", () => {
+          map.setView(MI_LOWER_PENINSULA, INITIAL_ZOOM);
+        });
+      } catch (err) {
+        console.error(err);
+        setStatus("err", err && err.message ? err.message : "Initialization failed");
       }
-
-      const rows = entries
-        .map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`)
-        .join("");
-
-      return `<div>${rows}<hr style="margin:6px 0;"/><em>Map boundary is approximate; confirm signage &amp; season rules.</em></div>`;
-    }
-
-    function escapeHtml(str) {
-      return str
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    // 1. Primary Layer: Michigan DNR Wildlife Property Boundary (includes Wildlife Division & Hunter Access)
-    const wildlifeLayer = L.esri.featureLayer({
-      url: ENDPOINTS.wildlife,
-      style: () => ({
-        color: "#22c55e",
-        weight: 2,
-        opacity: 0.9,
-        fillColor: "#22c55e",
-        fillOpacity: 0.25
-      })
-    });
-    wildlifeLayer.bindPopup((layer) => formatPopup(layer.feature));
-    attachLayerStatus(wildlifeLayer, "MI DNR Wildlife");
-    wildlifeLayer.addTo(map);
-
-    // 2. Optional DNR Parcels Layer (toggleable)
-    const parcelsLayer = L.esri.featureLayer({
-      url: ENDPOINTS.parcels,
-      style: () => ({
-        color: "#60a5fa",
-        weight: 1.5,
-        opacity: 0.85,
-        fillColor: "#3b82f6",
-        fillOpacity: 0.15
-      })
-    });
-    parcelsLayer.bindPopup((layer) => formatPopup(layer.feature));
-    attachLayerStatus(parcelsLayer, "MI DNR Parcels");
-
-    // 3. Optional DMU Layer (toggleable)
-    const dmuLayer = L.esri.featureLayer({
-      url: ENDPOINTS.dmu,
-      style: () => ({
-        color: "#f59e0b",
-        weight: 2,
-        opacity: 0.9,
-        fillOpacity: 0.04
-      })
-    });
-    dmuLayer.bindPopup((layer) => formatPopup(layer.feature));
-    attachLayerStatus(dmuLayer, "MI DMUs");
-
-    // Live GPS Tracking via browser Geolocation API (requires HTTPS or localhost)
-    let gpsMarker
+    })();
+  </script>
+</body>
+</html>
